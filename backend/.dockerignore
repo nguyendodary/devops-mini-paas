@@ -1,0 +1,7 @@
+node_modules/
+logs/
+.env.local
+*.log
+npm-debug.log*
+coverage/
+.nyc_output/

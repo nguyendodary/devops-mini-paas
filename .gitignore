@@ -1,0 +1,40 @@
+# ─── Git Ignore ──────────────────────────────────────────────
+# DevOps Mini PaaS
+
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build output
+frontend/build/
+backend/dist/
+
+# Environment files
+.env.local
+.env.*.local
+*/.env.local
+*/.env.*.local
+
+# Logs
+*.log
+logs/
+*/logs/
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+docker-compose.override.yml
+
+# Coverage
+coverage/
+.nyc_output/

@@ -1,0 +1,77 @@
+# ─── Docker Compose Configuration ────────────────────────────
+# DevOps Mini PaaS - Full stack deployment
+#
+# Services:
+#   - frontend: React app served by Nginx (port 80)
+#   - backend:  Node.js Express API (port 3001)
+#
+# Usage:
+#   docker-compose up --build        (build & start)
+#   docker-compose up -d             (start in background)
+#   docker-compose down              (stop & remove)
+#   docker-compose logs -f           (follow logs)
+#
+
+services:
+  # ─── Backend Service ────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: devops-paas-backend
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - JWT_SECRET=${JWT_SECRET:-devops-paas-secret-key-2024}
+      - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-24h}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+      - DEPLOY_SCRIPT_PATH=./scripts/deploy.sh
+      - LOGS_PATH=./logs
+    volumes:
+      - backend-logs:/app/logs
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - devops-paas-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/api/health', r => { r.statusCode === 200 ? process.exit(0) : process.exit(1) }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ─── Frontend Service ───────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - REACT_APP_API_URL=${REACT_APP_API_URL:-http://localhost/api}
+    container_name: devops-paas-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - devops-paas-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+# ─── Volumes ──────────────────────────────────────────────────
+volumes:
+  backend-logs:
+    driver: local
+
+# ─── Networks ────────────────────────────────────────────────
+networks:
+  devops-paas-network:
+    driver: bridge

@@ -1,0 +1,174 @@
+# ─── GitLab CI/CD Pipeline ───────────────────────────────────
+# DevOps Mini PaaS - Full CI/CD configuration
+#
+# Pipeline stages:
+#   1. install  - Install dependencies
+#   2. build    - Build frontend & backend
+#   3. test     - Run tests
+#   4. docker   - Build & push Docker images
+#   5. deploy   - Deploy to target environment
+#
+
+# Define pipeline stages in order
+stages:
+  - install
+  - build
+  - test
+  - docker
+  - deploy
+
+# Global variables
+variables:
+  DOCKER_REGISTRY: $CI_REGISTRY
+  BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend
+  FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend
+  DOCKER_TLS_CERTDIR: "/certs"
+
+# ─── Install Stage ────────────────────────────────────────────
+
+install:backend:
+  stage: install
+  image: node:18-alpine
+  cache:
+    key: backend-deps
+    paths:
+      - backend/node_modules/
+  script:
+    - cd backend
+    - npm ci
+  artifacts:
+    paths:
+      - backend/node_modules/
+    expire_in: 1 hour
+
+install:frontend:
+  stage: install
+  image: node:18-alpine
+  cache:
+    key: frontend-deps
+    paths:
+      - frontend/node_modules/
+  script:
+    - cd frontend
+    - npm ci --legacy-peer-deps
+  artifacts:
+    paths:
+      - frontend/node_modules/
+    expire_in: 1 hour
+
+# ─── Build Stage ──────────────────────────────────────────────
+
+build:frontend:
+  stage: build
+  image: node:18-alpine
+  needs: [install:frontend]
+  variables:
+    REACT_APP_API_URL: $REACT_APP_API_URL
+  script:
+    - cd frontend
+    - npm run build
+  artifacts:
+    paths:
+      - frontend/build/
+    expire_in: 1 day
+
+# ─── Test Stage ───────────────────────────────────────────────
+
+test:backend:
+  stage: test
+  image: node:18-alpine
+  needs: [install:backend]
+  script:
+    - cd backend
+    - npm test
+  coverage: '/All files[^|]*\|[^|]*\s+([\d.]+)/'
+
+test:frontend:
+  stage: test
+  image: node:18-alpine
+  needs: [install:frontend]
+  script:
+    - cd frontend
+    - npm test -- --coverage --watchAll=false
+  coverage: '/All files[^|]*\|[^|]*\s+([\d.]+)/'
+
+# ─── Docker Stage ─────────────────────────────────────────────
+
+docker:build:backend:
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  needs: [test:backend]
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t $BACKEND_IMAGE:$CI_COMMIT_SHA -t $BACKEND_IMAGE:latest ./backend
+    - docker push $BACKEND_IMAGE:$CI_COMMIT_SHA
+    - docker push $BACKEND_IMAGE:latest
+  only:
+    - main
+    - develop
+
+docker:build:frontend:
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  needs: [build:frontend, test:frontend]
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    - docker build --build-arg REACT_APP_API_URL=$REACT_APP_API_URL
+        -t $FRONTEND_IMAGE:$CI_COMMIT_SHA
+        -t $FRONTEND_IMAGE:latest ./frontend
+    - docker push $FRONTEND_IMAGE:$CI_COMMIT_SHA
+    - docker push $FRONTEND_IMAGE:latest
+  only:
+    - main
+    - develop
+
+# ─── Deploy Stage ─────────────────────────────────────────────
+
+deploy:staging:
+  stage: deploy
+  image: alpine:3.18
+  needs: [docker:build:backend, docker:build:frontend]
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+  script:
+    - ssh -o StrictHostKeyChecking=no $DEPLOY_USER@$DEPLOY_HOST "
+        cd /opt/devops-paas &&
+        docker-compose pull &&
+        docker-compose up -d --remove-orphans &&
+        docker image prune -f"
+  environment:
+    name: staging
+    url: https://staging.paas.example.com
+  only:
+    - develop
+
+deploy:production:
+  stage: deploy
+  image: alpine:3.18
+  needs: [docker:build:backend, docker:build:frontend]
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+  script:
+    - ssh -o StrictHostKeyChecking=no $DEPLOY_USER@$DEPLOY_HOST "
+        cd /opt/devops-paas &&
+        docker-compose pull &&
+        docker-compose up -d --remove-orphans &&
+        docker image prune -f"
+  environment:
+    name: production
+    url: https://paas.example.com
+  when: manual  # Require manual approval for production
+  only:
+    - main
